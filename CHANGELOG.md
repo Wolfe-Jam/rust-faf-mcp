@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+- **Skills extension on the wire:** `skills/list` and `skills/get` answered `-32601` (method not found) although `initialize` declared `io.modelcontextprotocol/skills`. rmcp handles both methods natively, so the server's custom-request path never ran. They now use rmcp's `list_skills` / `get_skill`, as the Skills extension Beta specifies: each skill file with `size` and `digest`, `ttlMs` and `cacheScope`, `resultType` for 2026-07-28 clients, and `-32602` for an unknown skill URI.
+- **Reading a skill file** (`resources/read` on `skill://…`) returns `text/markdown`, as `resources/list` says, and an unknown `skill://` URI is `-32602`, not a success reading "Resource not found". Other resources are unchanged.
+- `tests/skills_wire.rs` checks all of this against the real binary over stdio; the old tests called the helper directly, so they passed while the wire failed.
+
 ## [0.9.1] - 2026-11-22 — The Your-Files-Stay-Yours Edition
 
 rmcp 3.10.0 clears three rmcp security advisories (RUSTSEC-2026-0457, 0461, 0462); this server runs over stdio and never compiled the affected code.
