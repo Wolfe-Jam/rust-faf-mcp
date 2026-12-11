@@ -12,7 +12,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::skills::{SKILLS_EXTENSION_ID, SkillCatalog, handle_skills_method};
+use crate::skills::{SKILLS_EXTENSION_ID, SkillCatalog};
+
+/// How long a client may cache the skills catalog and a skill's file (ttlMs).
+pub const CATALOG_TTL_MS: u64 = 60_000;
 use crate::tools;
 
 // ─── Parameter structs ──────────────────────────────────────────────────
@@ -278,11 +281,26 @@ impl ServerHandler for FafServer {
         let uri = &request.uri;
 
         if let Some(res) = self.skills.find_resource(uri.as_str()) {
-            return Ok(ReadResourceResult::new(vec![ResourceContents::text(
-                res.text.as_ref(),
-                res.uri.clone(),
-            )])
-            .into());
+            // Same mimeType as resources/list: what's listed is what's served.
+            return Ok(
+                ReadResourceResult::new(vec![ResourceContents::TextResourceContents {
+                    uri: res.uri.clone(),
+                    mime_type: Some(crate::skills::SKILL_MD_MIME_TYPE.into()),
+                    text: res.text.to_string(),
+                    meta: None,
+                }])
+                .with_ttl_ms(CATALOG_TTL_MS)
+                .with_cache_scope(CacheScope::Public)
+                .into(),
+            );
+        }
+        // An unknown skill file is an error the host can act on (ext-skills):
+        // -32602 naming the uri, not a success saying "not found".
+        if uri.starts_with("skill://") {
+            return Err(ErrorData::invalid_params(
+                format!("unknown resource uri: {uri}"),
+                Some(serde_json::json!({ "uri": uri.as_str() })),
+            ));
         }
 
         match uri.as_str() {
@@ -325,14 +343,32 @@ impl ServerHandler for FafServer {
         }
     }
 
-    /// `skills/list` · `skills/get` — rmcp has no first-class skills methods yet.
-    async fn on_custom_request(
+    /// `skills/list` (Skills extension Beta; rmcp handles the method natively).
+    async fn list_skills(
         &self,
-        request: CustomRequest,
+        _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
-    ) -> Result<CustomResult, ErrorData> {
-        let CustomRequest { method, params, .. } = request;
-        handle_skills_method(&self.skills, method.as_str(), params.as_ref())
+    ) -> Result<ListSkillsResult, ErrorData> {
+        Ok(ListSkillsResult::with_all_items(self.skills.skills())
+            .with_ttl_ms(CATALOG_TTL_MS)
+            .with_cache_scope(CacheScope::Public))
+    }
+
+    /// `skills/get`: one skill by its SKILL.md URI; an unknown URI is -32602.
+    async fn get_skill(
+        &self,
+        request: GetSkillRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetSkillResult, ErrorData> {
+        let skill = self.skills.skill(&request.uri).ok_or_else(|| {
+            ErrorData::invalid_params(
+                format!("unknown skill uri: {}", request.uri),
+                Some(serde_json::json!({ "uri": request.uri })),
+            )
+        })?;
+        Ok(GetSkillResult::new(skill)
+            .with_ttl_ms(CATALOG_TTL_MS)
+            .with_cache_scope(CacheScope::Public))
     }
 }
 
@@ -384,7 +420,7 @@ mod tests {
         assert!(missing.is_empty(), "not on the tool list: {missing:?}");
     }
 
-    use crate::skills::{FAF_CONTEXT_SKILL_URI, handle_skills_method};
+    use crate::skills::FAF_CONTEXT_SKILL_URI;
 
     #[test]
     fn skills_extension_advertised() {
@@ -395,34 +431,18 @@ mod tests {
     }
 
     #[test]
-    fn skills_list_get_read_digest_match() {
+    fn skills_catalog_digest_and_size_match_the_file() {
         let server = FafServer::new();
-        let list = handle_skills_method(server.skills(), "skills/list", None).unwrap();
-        let skills = list.0["skills"].as_array().unwrap();
-        assert_eq!(skills.len(), 1);
-        assert_eq!(skills[0]["uri"], FAF_CONTEXT_SKILL_URI);
-        let digest = skills[0]["resources"][0]["digest"].as_str().unwrap();
-        let get = handle_skills_method(
-            server.skills(),
-            "skills/get",
-            Some(&json!({"uri": FAF_CONTEXT_SKILL_URI})),
-        )
-        .unwrap();
-        assert_eq!(get.0["uri"], FAF_CONTEXT_SKILL_URI);
+        let list = serde_json::to_value(server.skills().skills()).unwrap();
+        assert_eq!(list[0]["uri"], FAF_CONTEXT_SKILL_URI);
         let res = server
             .skills()
             .find_resource(FAF_CONTEXT_SKILL_URI)
             .unwrap();
-        assert_eq!(res.digest, digest);
-        use sha2::{Digest, Sha256};
-        let recomputed = format!(
-            "sha256:{}",
-            Sha256::digest(res.text.as_bytes())
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>()
-        );
-        assert_eq!(recomputed, digest);
+        assert_eq!(list[0]["resources"][0]["digest"], res.digest.as_str());
+        assert_eq!(list[0]["resources"][0]["size"], res.bytes.len() as u64);
+        assert!(server.skills().skill(FAF_CONTEXT_SKILL_URI).is_some());
+        assert!(server.skills().skill("skill://nope/SKILL.md").is_none());
     }
 
     #[test]

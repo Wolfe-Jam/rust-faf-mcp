@@ -24,10 +24,10 @@ Pattern matches mcp-better J1; this skill is the **product** playbook (`faf-cont
 
 | Method | How |
 |--------|-----|
-| `skills/list` | Custom request (rmcp has no first-class skills API yet) |
-| `skills/get` | Custom · `{ "uri": "skill://faf-context/SKILL.md" }` |
-| `resources/list` | Skill URI + existing `faf://scoring/weights` |
-| `resources/read` | SKILL.md text · digest `sha256:<hex>` must match list |
+| `skills/list` | rmcp's native handler (`list_skills`): each skill's URI, frontmatter and files (`uri`, `digest`, `size`), with `ttlMs` and `cacheScope` |
+| `skills/get` | rmcp's native handler (`get_skill`) · `{ "uri": "skill://faf-context/SKILL.md" }` · an unknown URI is `-32602` |
+| `resources/list` | Skill URI (`text/markdown`) + existing `faf://scoring/weights` |
+| `resources/read` | SKILL.md as `text/markdown`; its length and `sha256` match the listed `size` and `digest` · an unknown `skill://` URI is `-32602` |
 
 ## Skill
 

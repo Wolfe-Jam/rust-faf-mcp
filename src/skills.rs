@@ -6,14 +6,15 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use rmcp::ErrorData as McpError;
 use rmcp::model::*;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 pub const SKILLS_EXTENSION_ID: &str = "io.modelcontextprotocol/skills";
 pub const FAF_CONTEXT_SKILL_NAME: &str = "faf-context";
 pub const FAF_CONTEXT_SKILL_URI: &str = "skill://faf-context/SKILL.md";
+/// The mimeType of a SKILL.md, the same in resources/list and resources/read.
+pub const SKILL_MD_MIME_TYPE: &str = "text/markdown";
 
 const EMBEDDED_FAF_CONTEXT: &str = include_str!("../skills/faf-context/SKILL.md");
 
@@ -64,12 +65,14 @@ impl SkillCatalog {
         Ok(Self { skills })
     }
 
-    pub fn list_entries(&self) -> Vec<Value> {
-        self.skills.values().map(skill_entry_json).collect()
+    /// Every skill, as `skills/list` returns it.
+    pub fn skills(&self) -> Vec<Skill> {
+        self.skills.values().map(to_skill).collect()
     }
 
-    pub fn get_by_uri(&self, uri: &str) -> Option<Value> {
-        self.skills.get(uri).map(skill_entry_json)
+    /// One skill by the URI of its `SKILL.md`, as `skills/get` returns it.
+    pub fn skill(&self, uri: &str) -> Option<Skill> {
+        self.skills.get(uri).map(to_skill)
     }
 
     pub fn find_resource(&self, uri: &str) -> Option<&SkillResource> {
@@ -89,7 +92,7 @@ impl SkillCatalog {
                 out.push(
                     Resource::new(r.uri.clone(), name)
                         .with_description("Agent Skill document (FAF product context)")
-                        .with_mime_type("text/markdown")
+                        .with_mime_type(SKILL_MD_MIME_TYPE)
                         .with_size(r.bytes.len() as u64),
                 );
             }
@@ -98,22 +101,28 @@ impl SkillCatalog {
     }
 }
 
-fn skill_entry_json(entry: &SkillEntry) -> Value {
-    let resources: Vec<Value> = entry
+fn to_skill(entry: &SkillEntry) -> Skill {
+    let field = |k: &str| {
+        entry
+            .frontmatter
+            .get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+    };
+    let mut frontmatter = SkillFrontmatter::new(field("name"), field("description"));
+    for (k, v) in &entry.frontmatter {
+        if k != "name" && k != "description" {
+            frontmatter = frontmatter.with_field(k.clone(), v.clone());
+        }
+    }
+    let files = entry
         .resources
         .iter()
         .map(|r| {
-            json!({
-                "uri": r.uri,
-                "digest": r.digest,
-            })
+            rmcp::model::SkillResource::new(r.uri.clone(), r.digest.clone(), r.bytes.len() as u64)
         })
         .collect();
-    json!({
-        "uri": entry.uri,
-        "frontmatter": Value::Object(entry.frontmatter.clone()),
-        "resources": resources,
-    })
+    Skill::new(entry.uri.clone(), frontmatter, SkillResources::Files(files))
 }
 
 fn load_skill_from_markdown(md: &str) -> Result<SkillEntry, String> {
@@ -174,33 +183,6 @@ fn hex_sha256(bytes: &[u8]) -> String {
     hash.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub fn handle_skills_method(
-    catalog: &SkillCatalog,
-    method: &str,
-    params: Option<&Value>,
-) -> Result<CustomResult, McpError> {
-    match method {
-        "skills/list" => Ok(CustomResult::new(json!({
-            "skills": catalog.list_entries(),
-        }))),
-        "skills/get" => {
-            let uri = params
-                .and_then(|p| p.get("uri"))
-                .and_then(|u| u.as_str())
-                .ok_or_else(|| McpError::invalid_params("skills/get requires params.uri", None))?;
-            let entry = catalog.get_by_uri(uri).ok_or_else(|| {
-                McpError::invalid_params(format!("unknown skill uri: {uri}"), None)
-            })?;
-            Ok(CustomResult::new(entry))
-        }
-        other => Err(McpError::new(
-            ErrorCode::METHOD_NOT_FOUND,
-            other.to_string(),
-            None,
-        )),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,11 +190,13 @@ mod tests {
     #[test]
     fn faf_context_loads_with_matching_digest() {
         let cat = SkillCatalog::load_faf_context().expect("load");
-        let list = cat.list_entries();
-        assert_eq!(list.len(), 1);
+        let list = serde_json::to_value(cat.skills()).unwrap();
+        assert_eq!(list.as_array().unwrap().len(), 1);
         assert_eq!(list[0]["uri"], FAF_CONTEXT_SKILL_URI);
         assert_eq!(list[0]["frontmatter"]["name"], FAF_CONTEXT_SKILL_NAME);
         let digest = list[0]["resources"][0]["digest"].as_str().unwrap();
+        let res = cat.find_resource(FAF_CONTEXT_SKILL_URI).unwrap();
+        assert_eq!(list[0]["resources"][0]["size"], res.bytes.len() as u64);
         let res = cat.find_resource(FAF_CONTEXT_SKILL_URI).unwrap();
         assert_eq!(res.digest, digest);
         assert_eq!(format!("sha256:{}", hex_sha256(res.bytes.as_ref())), digest);
