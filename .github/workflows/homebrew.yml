@@ -27,9 +27,15 @@ jobs:
           curl -fsSL "${BASE}/rust-faf-mcp-${VERSION}-x86_64-apple-darwin.tar.gz" -o x86-mac.tar.gz
           curl -fsSL "${BASE}/rust-faf-mcp-${VERSION}-x86_64-unknown-linux-gnu.tar.gz" -o x86-linux.tar.gz
 
-          echo "SHA_ARM64=$(shasum -a 256 arm64-mac.tar.gz | cut -d\" \" -f1)" >> $GITHUB_ENV
-          echo "SHA_X86_MAC=$(shasum -a 256 x86-mac.tar.gz | cut -d\" \" -f1)" >> $GITHUB_ENV
-          echo "SHA_X86_LINUX=$(shasum -a 256 x86-linux.tar.gz | cut -d\" \" -f1)" >> $GITHUB_ENV
+          SHA_ARM64=$(shasum -a 256 arm64-mac.tar.gz | awk '{print $1}')
+          [ -n "$SHA_ARM64" ] || { echo "empty sha256 for arm64-mac"; exit 1; }
+          echo "SHA_ARM64=$SHA_ARM64" >> $GITHUB_ENV
+          SHA_X86_MAC=$(shasum -a 256 x86-mac.tar.gz | awk '{print $1}')
+          [ -n "$SHA_X86_MAC" ] || { echo "empty sha256 for x86-mac"; exit 1; }
+          echo "SHA_X86_MAC=$SHA_X86_MAC" >> $GITHUB_ENV
+          SHA_X86_LINUX=$(shasum -a 256 x86-linux.tar.gz | awk '{print $1}')
+          [ -n "$SHA_X86_LINUX" ] || { echo "empty sha256 for x86-linux"; exit 1; }
+          echo "SHA_X86_LINUX=$SHA_X86_LINUX" >> $GITHUB_ENV
         env:
           VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.event.release.tag_name }}
 
