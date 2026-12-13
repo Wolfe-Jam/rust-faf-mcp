@@ -184,6 +184,12 @@ cargo test    # runs all 225
 bash scripts/ci.sh
 # Optional: block push on red CI twin
 bash scripts/install-hooks.sh
+
+# MCP conformance suite, Skills scenarios (SEP-2640): the same handlers over HTTP,
+# because the suite reaches servers by URL (the released server is stdio only)
+cargo run --example conformance_http &
+npx -y @modelcontextprotocol/conformance@0.2.0-alpha.12 server \
+  --url http://127.0.0.1:8001/mcp --scenario sep-2640-skills-enumeration
 ```
 
 | File | Tests | Coverage |

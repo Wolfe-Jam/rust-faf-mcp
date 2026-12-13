@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Tests only, not in the binary: `examples/conformance_http.rs` serves the server's own handlers over rmcp's Streamable HTTP so the MCP conformance suite (0.2.0-alpha.12, protocol 2026-07-28) can run its Skills scenarios. Results: `sep-2640-skills-enumeration` 32/32; `sep-2640-skills-manifest` 4/4 with 2 warnings (the SKILL.md resource's name and description SHOULD come from its frontmatter); `sep-2640-skills-directory` not applicable (no `directoryRead`). HTTP-only dev-dependencies; the shipped dependency tree is unchanged.
+
 ## [0.9.2] - 2026-12-11 — The Your-Files-Stay-Yours Edition
 
 `skills/list` and `skills/get` now answer on the wire, as the Skills extension Beta specifies.
